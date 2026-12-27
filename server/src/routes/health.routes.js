@@ -1,17 +1,9 @@
 import { Router } from "express";
+import { getHealth, getDatabaseHealth } from "../controllers/health.controller.js";
 
 const router = Router();
 
-/**
- * GET /api/health
- * Health check endpoint to verify the ARIA backend is running.
- */
-router.get("/", (req, res) => {
-  res.status(200).json({
-    success: true,
-    message: "ARIA backend is running",
-  });
-});
+router.get("/", getHealth);
+router.get("/database", getDatabaseHealth);
 
 export default router;
-
