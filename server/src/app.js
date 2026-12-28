@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import healthRoutes from "./routes/health.routes.js";
+import settingsRoutes from "./routes/settings.routes.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -26,6 +27,7 @@ app.use(express.json());
 
 // Routes
 app.use("/api/health", healthRoutes);
+app.use("/api/settings", settingsRoutes);
 
 // 404 and centralized error handling
 app.use(notFoundHandler);

@@ -1,17 +1,17 @@
+import CallPanel from "./components/call/CallPanel.jsx";
+import SettingsPanel from "./components/settings/SettingsPanel.jsx";
+
 function App() {
   return (
-    <main className="min-h-screen bg-stone-50 text-stone-900 flex items-center justify-center p-6">
-      <section className="max-w-lg w-full rounded-2xl border border-stone-200 bg-white p-8 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-widest text-amber-700">
-          Aura Skincare
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-stone-900">
-          ARIA Voice Support
-        </h1>
-        <p className="mt-3 text-sm leading-relaxed text-stone-600">
-          Frontend workspace initialized with React, Vite, and Tailwind CSS 4.
-        </p>
-      </section>
+    <main className="min-h-screen bg-slate-50 text-slate-900 px-4 py-8 sm:px-6 lg:px-8">
+      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="lg:col-span-7">
+          <CallPanel />
+        </div>
+        <div className="lg:col-span-5">
+          <SettingsPanel />
+        </div>
+      </div>
     </main>
   );
 }
