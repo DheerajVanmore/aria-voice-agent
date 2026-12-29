@@ -9,7 +9,6 @@ import {
   RotateCcw,
   Volume2,
 } from "lucide-react";
-import { useVapi } from "../../hooks/useVapi.js";
 
 function getCallStatus({ isConnected, isConnecting, isSpeaking }) {
   if (isConnecting) {
@@ -55,16 +54,15 @@ function getCallStatus({ isConnected, isConnecting, isSpeaking }) {
   };
 }
 
-export function CallPanel() {
-  const {
-    isConnected,
-    isConnecting,
-    isSpeaking,
-    transcript,
-    error,
-    startCall,
-    endCall,
-  } = useVapi();
+export function CallPanel({
+  isConnected,
+  isConnecting,
+  isSpeaking,
+  transcript,
+  error,
+  startCall,
+  endCall,
+}) {
 
   const transcriptContainerRef = useRef(null);
 

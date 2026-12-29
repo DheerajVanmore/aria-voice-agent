@@ -7,22 +7,28 @@ const SETTINGS_COLUMNS =
 export const DEFAULT_AGENT_SETTINGS = Object.freeze({
   speed: 1.0,
   tone: "Friendly",
-  voice: "voice_1",
+  voice: "EXAVITQu4vr4xnSDxMaL",
   language: "Auto",
   reply_length: "Short",
   custom_instructions: "",
 });
 
+const LEGACY_VOICE_MAP = {
+  voice_1: "EXAVITQu4vr4xnSDxMaL",
+  voice_2: "XrExE9yKIg1WjnnlVkGX",
+};
+
 const settingsPayloadSchema = z.strictObject({
   speed: z
-    .number({ error: "speed must be a number between 0.7 and 1.3" })
+    .number({ error: "speed must be a number between 0.7 and 1.2" })
     .min(0.7, "speed must be at least 0.7")
-    .max(1.3, "speed must be at most 1.3"),
+    .max(1.2, "speed must be at most 1.2"),
   tone: z.enum(["Friendly", "Formal", "Empathetic"], {
     error: "tone must be one of: Friendly, Formal, Empathetic",
   }),
-  voice: z.enum(["voice_1"], {
-    error: "voice must be a verified voice (voice_1)",
+  voice: z.enum(["EXAVITQu4vr4xnSDxMaL", "XrExE9yKIg1WjnnlVkGX"], {
+    error:
+      "voice must be a verified ElevenLabs voiceId (EXAVITQu4vr4xnSDxMaL or XrExE9yKIg1WjnnlVkGX)",
   }),
   language: z.enum(["Auto", "English", "Hindi", "Hinglish"], {
     error: "language must be one of: Auto, English, Hindi, Hinglish",
@@ -35,16 +41,33 @@ const settingsPayloadSchema = z.strictObject({
     .max(1000, "custom_instructions must be at most 1000 characters"),
 });
 
-function formatSettingsRow(row) {
+export function formatSettingsRow(row) {
+  const clampedSpeed = Math.min(1.2, Math.max(0.7, Number(row.speed) || 1.0));
+  const normalizedVoice = LEGACY_VOICE_MAP[row.voice] || row.voice;
+
   return {
-    speed: Number(row.speed),
+    speed: Number(clampedSpeed.toFixed(1)),
     tone: row.tone,
-    voice: row.voice,
+    voice: normalizedVoice,
     language: row.language,
     reply_length: row.reply_length,
     custom_instructions: row.custom_instructions ?? "",
     ...(row.updated_at ? { updated_at: row.updated_at } : {}),
   };
+}
+
+export async function loadSavedSettings() {
+  const { data, error } = await supabase
+    .from("agent_settings")
+    .select(SETTINGS_COLUMNS)
+    .eq("id", 1)
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  return data ? formatSettingsRow(data) : { ...DEFAULT_AGENT_SETTINGS };
 }
 
 function formatZodError(zodError) {

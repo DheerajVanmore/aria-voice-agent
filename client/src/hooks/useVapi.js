@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
+import { applyCallSettings, fetchSettings } from "../services/api.js";
 import {
+  buildAssistantOverrides,
   endVapiCall,
   getVapiClient,
+  sendSystemMessage,
   startVapiCall,
 } from "../services/vapi.js";
 
@@ -46,6 +49,8 @@ export function useVapi() {
   const [isConnecting, setIsConnecting] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [transcript, setTranscript] = useState([]);
+  const [callId, setCallId] = useState(null);
+  const [callSettings, setCallSettings] = useState(null);
   const [error, setError] = useState(() => {
     try {
       getVapiClient();
@@ -73,6 +78,13 @@ export function useVapi() {
       setIsConnected(false);
       setIsConnecting(false);
       setIsSpeaking(false);
+      setCallId(null);
+    };
+
+    const handleCallStartSuccess = (event) => {
+      if (event?.callId) {
+        setCallId(event.callId);
+      }
     };
 
     const handleSpeechStart = () => {
@@ -112,6 +124,7 @@ export function useVapi() {
     };
 
     vapi.on("call-start", handleCallStart);
+    vapi.on("call-start-success", handleCallStartSuccess);
     vapi.on("call-end", handleCallEnd);
     vapi.on("speech-start", handleSpeechStart);
     vapi.on("speech-end", handleSpeechEnd);
@@ -120,6 +133,7 @@ export function useVapi() {
 
     return () => {
       vapi.removeListener("call-start", handleCallStart);
+      vapi.removeListener("call-start-success", handleCallStartSuccess);
       vapi.removeListener("call-end", handleCallEnd);
       vapi.removeListener("speech-start", handleSpeechStart);
       vapi.removeListener("speech-end", handleSpeechEnd);
@@ -136,13 +150,77 @@ export function useVapi() {
     setError(null);
     setIsConnecting(true);
 
+    let latestSettings;
     try {
-      await startVapiCall();
+      latestSettings = await fetchSettings();
+    } catch (err) {
+      setError(
+        `Could not load saved settings before starting call: ${extractErrorMessage(err)}`
+      );
+      setIsConnecting(false);
+      return;
+    }
+
+    const overrides = buildAssistantOverrides(latestSettings);
+    setCallSettings({ ...latestSettings });
+
+    try {
+      const call = await startVapiCall(overrides);
+      if (call?.id) {
+        setCallId(call.id);
+      }
     } catch (err) {
       setError(extractErrorMessage(err));
       setIsConnecting(false);
     }
   }, [isConnected, isConnecting]);
+
+  const applyLiveSettings = useCallback(
+    async (nextSettings) => {
+      if (!isConnected || !callSettings) {
+        return { mode: "none" };
+      }
+
+      const voiceOrSpeedChanged =
+        nextSettings.voice !== callSettings.voice ||
+        Number(nextSettings.speed) !== Number(callSettings.speed);
+
+      const promptChanged =
+        nextSettings.tone !== callSettings.tone ||
+        nextSettings.replyLength !== callSettings.replyLength ||
+        nextSettings.language !== callSettings.language ||
+        (nextSettings.customInstructions || "") !==
+          (callSettings.customInstructions || "");
+
+      if (!voiceOrSpeedChanged && !promptChanged) {
+        return { mode: "noop" };
+      }
+
+      if (!voiceOrSpeedChanged) {
+        const { variableValues } = buildAssistantOverrides(nextSettings);
+        const content = [
+          "UPDATED MANAGER SETTINGS: These settings replace earlier style, length, language, and custom instructions for the rest of this call, and NEVER override Aura Skincare brand policies.",
+          `Tone: ${variableValues.tone_instruction}`,
+          `Response length: ${variableValues.length_instruction}`,
+          `Language: ${variableValues.language_instruction}`,
+          `Custom instructions: ${variableValues.custom_instructions}`,
+        ].join("\n");
+
+        sendSystemMessage(content);
+        setCallSettings({ ...nextSettings });
+        return { mode: "add-message" };
+      }
+
+      if (!callId) {
+        throw new Error("Active call ID is not available yet.");
+      }
+
+      await applyCallSettings(callId);
+      setCallSettings({ ...nextSettings });
+      return { mode: "handoff" };
+    },
+    [callId, callSettings, isConnected]
+  );
 
   const endCall = useCallback(async () => {
     try {
@@ -158,6 +236,9 @@ export function useVapi() {
     isSpeaking,
     transcript,
     error,
+    callId,
+    callSettings,
+    applyLiveSettings,
     startCall,
     endCall,
   };

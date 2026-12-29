@@ -76,3 +76,17 @@ export async function resetSettings() {
     });
   }
 }
+
+export async function applyCallSettings(callId) {
+  try {
+    const response = await apiClient.post(
+      `/calls/${encodeURIComponent(callId)}/apply-settings`
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(
+      extractApiError(err, "Failed to apply settings to active call."),
+      { cause: err }
+    );
+  }
+}

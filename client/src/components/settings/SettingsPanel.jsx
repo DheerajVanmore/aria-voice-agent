@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   Loader2,
+  Play,
   RotateCcw,
   Save,
   SlidersHorizontal,
+  Square,
 } from "lucide-react";
 import {
   fetchSettings,
@@ -16,7 +18,7 @@ import {
 const INITIAL_FORM_VALUES = {
   speed: 1.0,
   tone: "Friendly",
-  voice: "voice_1",
+  voice: "EXAVITQu4vr4xnSDxMaL",
   language: "Auto",
   replyLength: "Short",
   customInstructions: "",
@@ -24,19 +26,79 @@ const INITIAL_FORM_VALUES = {
 
 const TONE_OPTIONS = ["Friendly", "Formal", "Empathetic"];
 const VOICE_OPTIONS = [
-  { value: "voice_1", label: "Assistant Default (voice_1)" },
+  {
+    value: "EXAVITQu4vr4xnSDxMaL",
+    label: "Sarah",
+    previewUrl: "/voice-previews/sarah.mp3",
+  },
+  {
+    value: "XrExE9yKIg1WjnnlVkGX",
+    label: "Matilda",
+    previewUrl: "/voice-previews/matilda.mp3",
+  },
 ];
 const LANGUAGE_OPTIONS = ["Auto", "English", "Hindi", "Hinglish"];
 const REPLY_LENGTH_OPTIONS = ["Short", "Detailed"];
 const MAX_CUSTOM_INSTRUCTIONS_LENGTH = 1000;
 
-export function SettingsPanel() {
+export function SettingsPanel({ isCallActive = false, applyLiveSettings }) {
   const [formValues, setFormValues] = useState(INITIAL_FORM_VALUES);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
+  const [previewingVoice, setPreviewingVoice] = useState(null);
+  const previewAudioRef = useRef(null);
+
+  const stopPreview = useCallback(() => {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    setPreviewingVoice(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleTogglePreview = (voiceOption) => {
+    if (previewingVoice === voiceOption.value) {
+      stopPreview();
+      return;
+    }
+
+    stopPreview();
+    setActionError(null);
+
+    const audio = new Audio(voiceOption.previewUrl);
+    previewAudioRef.current = audio;
+    setPreviewingVoice(voiceOption.value);
+
+    audio.addEventListener("ended", () => {
+      setPreviewingVoice(null);
+      previewAudioRef.current = null;
+    });
+
+    audio.addEventListener("error", () => {
+      setPreviewingVoice(null);
+      previewAudioRef.current = null;
+      setActionError(`Voice preview unavailable for ${voiceOption.label}.`);
+    });
+
+    audio.play().catch(() => {
+      setPreviewingVoice(null);
+      previewAudioRef.current = null;
+      setActionError(`Unable to play preview for ${voiceOption.label}.`);
+    });
+  };
 
   const loadSettings = useCallback(async () => {
     setIsLoading(true);
@@ -89,6 +151,21 @@ export function SettingsPanel() {
     }
   };
 
+  const applyAfterSaveOrReset = async (savedValues, defaultMessage) => {
+    if (!isCallActive || !applyLiveSettings) {
+      setSuccessMessage(defaultMessage);
+      return;
+    }
+
+    setSuccessMessage("Applying...");
+    try {
+      await applyLiveSettings(savedValues);
+      setSuccessMessage("Applies from Aria's next reply");
+    } catch {
+      setSuccessMessage("Saved. Applies from next call.");
+    }
+  };
+
   const handleReset = async () => {
     if (isLoading || isSaving) {
       return;
@@ -102,7 +179,10 @@ export function SettingsPanel() {
       const resetValues = await resetSettings();
       setFormValues(resetValues);
       setLoadError(null);
-      setSuccessMessage("Settings reset to defaults.");
+      await applyAfterSaveOrReset(
+        resetValues,
+        "Settings reset to defaults. Applies from next call."
+      );
     } catch (err) {
       setActionError(err.message || "Failed to reset voice settings.");
     } finally {
@@ -123,7 +203,10 @@ export function SettingsPanel() {
     try {
       const saved = await updateSettings(formValues);
       setFormValues(saved);
-      setSuccessMessage("Settings saved. Not yet applied to Aria's voice.");
+      await applyAfterSaveOrReset(
+        saved,
+        "Settings saved. Applies from next call."
+      );
     } catch (err) {
       setActionError(err.message || "Failed to save voice settings.");
     } finally {
@@ -151,10 +234,16 @@ export function SettingsPanel() {
           </div>
         </div>
 
-        {isLoading && (
+        {isLoading ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
             <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             Loading...
+          </span>
+        ) : (
+          <span className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-cyan-50 text-cyan-800 border border-cyan-200">
+            {isCallActive
+              ? "Live call · Changes apply mid-call"
+              : "Applies from next call"}
           </span>
         )}
       </header>
@@ -205,7 +294,7 @@ export function SettingsPanel() {
             id="setting-speed"
             type="range"
             min="0.7"
-            max="1.3"
+            max="1.2"
             step="0.1"
             disabled={isBusy}
             value={formValues.speed}
@@ -217,7 +306,7 @@ export function SettingsPanel() {
           <div className="flex justify-between text-[11px] text-slate-500 mt-1">
             <span>0.7x (Slower)</span>
             <span>1.0x (Default)</span>
-            <span>1.3x (Faster)</span>
+            <span>1.2x (Faster)</span>
           </div>
         </div>
 
@@ -269,8 +358,30 @@ export function SettingsPanel() {
               ))}
             </select>
             <p className="mt-1 text-xs text-slate-500">
-              Current configured assistant voice.
+              Select Aria&apos;s Vapi voice.
             </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {VOICE_OPTIONS.map((voiceOption) => {
+                const isPlaying = previewingVoice === voiceOption.value;
+                return (
+                  <button
+                    key={voiceOption.value}
+                    type="button"
+                    onClick={() => handleTogglePreview(voiceOption)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 transition-colors cursor-pointer"
+                  >
+                    {isPlaying ? (
+                      <Square className="h-3 w-3 text-cyan-700" aria-hidden="true" />
+                    ) : (
+                      <Play className="h-3 w-3 text-cyan-700" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isPlaying ? "Stop" : "Preview"} {voiceOption.label.split(" ")[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
