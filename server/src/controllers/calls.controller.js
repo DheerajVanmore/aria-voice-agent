@@ -1,4 +1,12 @@
+import supabase from "../config/supabase.js";
 import { loadSavedSettings } from "./settings.controller.js";
+import {
+  determineResolutionStatus,
+  extractCallArtifacts,
+  extractValidatedAnalysis,
+  fetchVapiCallWithRetry,
+  formatCallRecord,
+} from "../services/callFinalizer.service.js";
 
 const VAPI_API_BASE = "https://api.vapi.ai";
 const ELEVENLABS_MODEL = "eleven_flash_v2_5";
@@ -221,6 +229,364 @@ export async function applySettingsToCall(req, res) {
     return res.status(502).json({
       success: false,
       message: err.message || "Failed to apply settings to active call",
+    });
+  }
+}
+
+/**
+ * POST /api/calls/:callId/finalize
+ * Fetches the completed call from Vapi (retrying until ready), extracts transcript,
+ * tool logs, verified facts, and analysis, then idempotently upserts into Supabase.
+ */
+export async function finalizeCall(req, res) {
+  const { callId } = req.params;
+  if (!callId || !/^[a-zA-Z0-9_-]+$/.test(callId)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid callId",
+    });
+  }
+
+  const vapiPrivateKey =
+    process.env.VAPI_PRIVATE_KEY || process.env.VAPI_API_KEY;
+  if (!vapiPrivateKey) {
+    console.error("[Calls Finalize] Missing VAPI_PRIVATE_KEY");
+    return res.status(500).json({
+      success: false,
+      message: "Server Vapi private key is not configured",
+    });
+  }
+
+  try {
+    const vapiCall = await fetchVapiCallWithRetry(callId, vapiPrivateKey);
+    const { transcripts, toolCalls, facts } = extractCallArtifacts(vapiCall);
+
+    let analysis;
+    try {
+      analysis = extractValidatedAnalysis(vapiCall);
+    } catch {
+      analysis = {
+        customerIntent: "UNKNOWN",
+        customerSentiment: "UNKNOWN",
+        language: "UNKNOWN",
+        callSummary: "UNKNOWN",
+        successEvaluation: undefined,
+      };
+    }
+
+    const savedSettings = await loadSavedSettings();
+    const voiceSettings = {
+      speed: savedSettings.speed,
+      tone: savedSettings.tone,
+      reply_length: savedSettings.reply_length,
+    };
+
+    const { data: existingCallRow } = await supabase
+      .from("calls")
+      .select("id, customer_name, order_id, customer_verified, handed_off_to_human")
+      .eq("provider_call_id", callId)
+      .maybeSingle();
+
+    let existingToolLogs = [];
+    if (existingCallRow?.id) {
+      const { data: liveLogs, error: liveLogsErr } = await supabase
+        .from("tool_logs")
+        .select("*")
+        .eq("call_id", existingCallRow.id)
+        .order("executed_at", { ascending: true });
+
+      if (liveLogsErr) {
+        console.error("[Calls Finalize Live Tool Logs Error]", liveLogsErr);
+        return res.status(500).json({
+          success: false,
+          message: "Failed to load existing tool logs",
+        });
+      }
+      existingToolLogs = liveLogs || [];
+    }
+
+    const effectiveHandedOff = Boolean(
+      facts.handedOffToHuman ||
+        existingCallRow?.handed_off_to_human ||
+        existingToolLogs.some(
+          (l) => l.tool_name === "transfer_to_human" && l.success
+        )
+    );
+    const effectiveVerified = Boolean(
+      facts.customerVerified || existingCallRow?.customer_verified
+    );
+    const effectiveOrderId =
+      facts.orderId || existingCallRow?.order_id || null;
+    const effectiveCustomerName =
+      facts.customerName || existingCallRow?.customer_name || null;
+
+    const resolutionStatus = determineResolutionStatus({
+      handedOffToHuman: effectiveHandedOff,
+      successEvaluation: analysis.successEvaluation,
+      transcripts,
+      toolCalls: existingToolLogs.length > 0 ? existingToolLogs : toolCalls,
+    });
+
+    const callPayload = {
+      provider_call_id: callId,
+      customer_name: effectiveCustomerName,
+      order_id: effectiveOrderId,
+      intent: analysis.customerIntent,
+      language: analysis.language,
+      customer_verified: effectiveVerified,
+      resolution_status: resolutionStatus,
+      customer_sentiment: analysis.customerSentiment,
+      handed_off_to_human: effectiveHandedOff,
+      call_summary: analysis.callSummary,
+      voice_settings: voiceSettings,
+      started_at:
+        vapiCall?.startedAt || vapiCall?.createdAt || new Date().toISOString(),
+      ended_at: vapiCall?.endedAt || new Date().toISOString(),
+    };
+
+    const { data: callRow, error: upsertError } = await supabase
+      .from("calls")
+      .upsert(callPayload, { onConflict: "provider_call_id" })
+      .select("*")
+      .single();
+
+    if (upsertError) {
+      console.error("[Calls Finalize Upsert Error]", upsertError);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to save call record",
+      });
+    }
+
+    // Replace transcripts and tool_logs idempotently so repeat finalize never duplicates
+    const { error: deleteTranscriptsErr } = await supabase
+      .from("transcripts")
+      .delete()
+      .eq("call_id", callRow.id);
+
+    if (deleteTranscriptsErr) {
+      console.error(
+        "[Calls Finalize Delete Transcripts Error]",
+        deleteTranscriptsErr
+      );
+      return res.status(500).json({
+        success: false,
+        message: "Failed to update call transcripts",
+      });
+    }
+
+    let savedTranscripts = [];
+    if (transcripts.length > 0) {
+      const transcriptRows = transcripts.map((t) => ({
+        call_id: callRow.id,
+        speaker: t.speaker,
+        message: t.message,
+        response_time_ms: t.response_time_ms,
+        created_at: t.created_at,
+      }));
+
+      const { data: insertedTranscripts, error: insertTranscriptsErr } =
+        await supabase
+          .from("transcripts")
+          .insert(transcriptRows)
+          .select("*")
+          .order("created_at", { ascending: true });
+
+      if (insertTranscriptsErr) {
+        console.error(
+          "[Calls Finalize Insert Transcripts Error]",
+          insertTranscriptsErr
+        );
+        return res.status(500).json({
+          success: false,
+          message: "Failed to save call transcripts",
+        });
+      }
+      savedTranscripts = insertedTranscripts || [];
+    }
+
+    let savedToolLogs = existingToolLogs;
+    if (existingToolLogs.length === 0 && toolCalls.length > 0) {
+      const toolRows = toolCalls.map((t) => ({
+        call_id: callRow.id,
+        tool_name: t.tool_name,
+        arguments: t.arguments,
+        result: t.result,
+        success: t.success,
+        error_message: t.error_message,
+        executed_at: t.executed_at,
+      }));
+
+      const { data: insertedTools, error: insertToolsErr } = await supabase
+        .from("tool_logs")
+        .insert(toolRows)
+        .select("*")
+        .order("executed_at", { ascending: true });
+
+      if (insertToolsErr) {
+        console.error(
+          "[Calls Finalize Insert Tool Logs Error]",
+          insertToolsErr
+        );
+        return res.status(500).json({
+          success: false,
+          message: "Failed to save tool logs",
+        });
+      }
+      savedToolLogs = insertedTools || [];
+    }
+
+    return res.status(200).json({
+      success: true,
+      call: formatCallRecord(callRow, savedToolLogs, savedTranscripts),
+    });
+  } catch (err) {
+    console.error("[Calls Finalize Error]", err.message);
+    return res.status(502).json({
+      success: false,
+      message: err.message || "Failed to finalize call",
+    });
+  }
+}
+
+/**
+ * GET /api/calls
+ * Lists finalized calls ordered by started_at DESC, with tools_used derived from tool_logs.
+ */
+export async function listCalls(req, res) {
+  try {
+    const { data: calls, error: callsError } = await supabase
+      .from("calls")
+      .select("*")
+      .order("started_at", { ascending: false });
+
+    if (callsError) {
+      console.error("[Calls List Error]", callsError);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to load calls",
+      });
+    }
+
+    const callIds = (calls || []).map((c) => c.id);
+    const logsByCallId = new Map();
+
+    if (callIds.length > 0) {
+      const { data: logs, error: logsError } = await supabase
+        .from("tool_logs")
+        .select("call_id, tool_name, executed_at")
+        .in("call_id", callIds)
+        .order("executed_at", { ascending: true });
+
+      if (logsError) {
+        console.error("[Calls List Tool Logs Error]", logsError);
+        return res.status(500).json({
+          success: false,
+          message: "Failed to load tool logs",
+        });
+      }
+
+      for (const log of logs || []) {
+        if (!logsByCallId.has(log.call_id)) {
+          logsByCallId.set(log.call_id, []);
+        }
+        logsByCallId.get(log.call_id).push(log);
+      }
+    }
+
+    const formattedCalls = (calls || []).map((row) =>
+      formatCallRecord(row, logsByCallId.get(row.id) || [])
+    );
+
+    return res.status(200).json({
+      success: true,
+      calls: formattedCalls,
+    });
+  } catch (err) {
+    console.error("[Calls List Exception]", err);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load calls",
+    });
+  }
+}
+
+/**
+ * GET /api/calls/:id
+ * Fetches a single call (by UUID id, CALL-XXXX, or provider_call_id) with transcripts and tool_logs.
+ */
+export async function getCallById(req, res) {
+  const { id } = req.params;
+  if (!id || typeof id !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid call identifier",
+    });
+  }
+
+  try {
+    let query = supabase.from("calls").select("*");
+
+    const uuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const callCodeMatch = /^CALL-(\d+)$/i.exec(id.trim());
+
+    if (uuidRegex.test(id)) {
+      query = query.or(`id.eq.${id},provider_call_id.eq.${id}`);
+    } else if (callCodeMatch) {
+      query = query.eq("call_number", Number(callCodeMatch[1]));
+    } else {
+      query = query.eq("provider_call_id", id);
+    }
+
+    const { data: callRow, error: callError } = await query.maybeSingle();
+
+    if (callError) {
+      console.error("[Calls Get By Id Error]", callError);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to load call",
+      });
+    }
+
+    if (!callRow) {
+      return res.status(404).json({
+        success: false,
+        message: "Call not found",
+      });
+    }
+
+    const [{ data: transcripts, error: tErr }, { data: toolLogs, error: lErr }] =
+      await Promise.all([
+        supabase
+          .from("transcripts")
+          .select("*")
+          .eq("call_id", callRow.id)
+          .order("created_at", { ascending: true }),
+        supabase
+          .from("tool_logs")
+          .select("*")
+          .eq("call_id", callRow.id)
+          .order("executed_at", { ascending: true }),
+      ]);
+
+    if (tErr || lErr) {
+      console.error("[Calls Get Details Error]", tErr || lErr);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to load call details",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      call: formatCallRecord(callRow, toolLogs || [], transcripts || []),
+    });
+  } catch (err) {
+    console.error("[Calls Get By Id Exception]", err);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load call",
     });
   }
 }

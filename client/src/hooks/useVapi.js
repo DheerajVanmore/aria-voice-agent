@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
-import { applyCallSettings, fetchSettings } from "../services/api.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  applyCallSettings,
+  fetchSettings,
+  finalizeCall,
+} from "../services/api.js";
 import {
   buildAssistantOverrides,
   endVapiCall,
@@ -51,6 +55,7 @@ export function useVapi() {
   const [transcript, setTranscript] = useState([]);
   const [callId, setCallId] = useState(null);
   const [callSettings, setCallSettings] = useState(null);
+  const callIdRef = useRef(null);
   const [error, setError] = useState(() => {
     try {
       getVapiClient();
@@ -78,11 +83,21 @@ export function useVapi() {
       setIsConnected(false);
       setIsConnecting(false);
       setIsSpeaking(false);
+
+      const endedCallId = callIdRef.current;
+      callIdRef.current = null;
       setCallId(null);
+
+      if (endedCallId) {
+        finalizeCall(endedCallId).catch((err) => {
+          setError(extractErrorMessage(err));
+        });
+      }
     };
 
     const handleCallStartSuccess = (event) => {
       if (event?.callId) {
+        callIdRef.current = event.callId;
         setCallId(event.callId);
       }
     };
@@ -167,6 +182,7 @@ export function useVapi() {
     try {
       const call = await startVapiCall(overrides);
       if (call?.id) {
+        callIdRef.current = call.id;
         setCallId(call.id);
       }
     } catch (err) {

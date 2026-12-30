@@ -1,0 +1,5 @@
+CREATE SEQUENCE IF NOT EXISTS call_number_seq START 1;
+
+ALTER TABLE calls
+ADD COLUMN IF NOT EXISTS call_number INTEGER UNIQUE NOT NULL DEFAULT nextval('call_number_seq'),
+ADD COLUMN IF NOT EXISTS voice_settings JSONB DEFAULT '{}'::jsonb;

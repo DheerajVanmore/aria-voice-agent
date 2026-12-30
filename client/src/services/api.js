@@ -90,3 +90,16 @@ export async function applyCallSettings(callId) {
     );
   }
 }
+
+export async function finalizeCall(callId) {
+  try {
+    const response = await apiClient.post(
+      `/calls/${encodeURIComponent(callId)}/finalize`
+    );
+    return response.data;
+  } catch (err) {
+    throw new Error(extractApiError(err, "Failed to save call record."), {
+      cause: err,
+    });
+  }
+}
