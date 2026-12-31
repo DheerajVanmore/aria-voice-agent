@@ -39,7 +39,47 @@ const ASSISTANT_METADATA_KEYS = new Set([
   "createdAt",
   "updatedAt",
   "isServerUrlSecretSet",
+  "latestVersion",
 ]);
+
+const SILENCE_TIMEOUT_SECONDS = 45;
+
+const DEFAULT_SILENCE_HOOKS = [
+  {
+    on: "customer.speech.timeout",
+    options: {
+      timeoutSeconds: 10,
+      triggerMaxCount: 1,
+      triggerResetMode: "onUserSpeech",
+    },
+    do: [
+      {
+        type: "say",
+        exact: "Are you still there? क्या आप मेरी बात सुन पा रहे हैं?",
+      },
+    ],
+  },
+  {
+    on: "customer.speech.timeout",
+    options: {
+      timeoutSeconds: 20,
+      triggerMaxCount: 1,
+      triggerResetMode: "onUserSpeech",
+    },
+    do: [
+      {
+        type: "say",
+        exact: "I'll end the call now. धन्यवाद, goodbye!",
+      },
+      {
+        type: "tool",
+        tool: {
+          type: "endCall",
+        },
+      },
+    ],
+  },
+];
 
 function resolvePromptPlaceholders(text, variables) {
   if (typeof text !== "string") {
@@ -101,6 +141,16 @@ export function buildHandoffPayload(assistant, settings) {
     };
   }
 
+  inlineAssistant.hooks =
+    Array.isArray(assistant?.hooks) && assistant.hooks.length > 0
+      ? assistant.hooks
+      : DEFAULT_SILENCE_HOOKS;
+
+  inlineAssistant.silenceTimeoutSeconds = Math.max(
+    SILENCE_TIMEOUT_SECONDS,
+    Number(assistant?.silenceTimeoutSeconds) || 0
+  );
+
   inlineAssistant.firstMessage = "";
   inlineAssistant.firstMessageMode = "assistant-waits-for-user";
 
@@ -108,7 +158,7 @@ export function buildHandoffPayload(assistant, settings) {
     type: "handoff",
     destination: {
       type: "assistant",
-      inline: inlineAssistant,
+      assistant: inlineAssistant,
       contextEngineeringPlan: {
         type: "all",
       },
@@ -193,12 +243,21 @@ export async function applySettingsToCall(req, res) {
 
     const settings = await loadSavedSettings();
 
-    const assistant = call.assistantId
-      ? await fetchVapiJson(
-          `${VAPI_API_BASE}/assistant/${encodeURIComponent(call.assistantId)}`,
-          vapiPrivateKey
-        )
-      : call.assistant;
+    const assistantId =
+      process.env.VAPI_ASSISTANT_ID?.trim() ||
+      (typeof call.assistantId === "string" ? call.assistantId.trim() : "");
+
+    if (!assistantId) {
+      return res.status(502).json({
+        success: false,
+        message: "Assistant ID is not available for active call",
+      });
+    }
+
+    const assistant = await fetchVapiJson(
+      `${VAPI_API_BASE}/assistant/${encodeURIComponent(assistantId)}`,
+      vapiPrivateKey
+    );
 
     if (!assistant || typeof assistant !== "object") {
       return res.status(502).json({
@@ -208,6 +267,10 @@ export async function applySettingsToCall(req, res) {
     }
 
     const handoffPayload = buildHandoffPayload(assistant, settings);
+    console.log(
+      `[Calls Apply Settings] Handoff payload for call ${callId}:`,
+      JSON.stringify(handoffPayload)
+    );
 
     const controlResponse = await fetch(parsedControlUrl.toString(), {
       method: "POST",
