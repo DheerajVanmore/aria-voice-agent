@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   AlertCircle,
+  Clock,
   Headset,
   Loader2,
   Mic,
@@ -11,7 +12,13 @@ import {
   Volume2,
 } from "lucide-react";
 
-function getCallStatus({ isConnected, isConnecting, isSpeaking }) {
+function getCallStatus({
+  isConnected,
+  isConnecting,
+  isSpeaking,
+  isThinking,
+  hasEnded,
+}) {
   if (isConnecting) {
     return {
       text: "Connecting to Aria...",
@@ -34,6 +41,17 @@ function getCallStatus({ isConnected, isConnecting, isSpeaking }) {
     };
   }
 
+  if (isConnected && isThinking) {
+    return {
+      text: "Aria is thinking...",
+      badgeLabel: "Thinking",
+      dotClass: "bg-indigo-500",
+      badgeClass: "bg-indigo-50 text-indigo-800 border-indigo-200",
+      Icon: Loader2,
+      iconClass: "text-indigo-600 animate-spin",
+    };
+  }
+
   if (isConnected) {
     return {
       text: "Listening to you",
@@ -42,6 +60,17 @@ function getCallStatus({ isConnected, isConnecting, isSpeaking }) {
       badgeClass: "bg-emerald-50 text-emerald-800 border-emerald-200",
       Icon: Mic,
       iconClass: "text-emerald-700",
+    };
+  }
+
+  if (hasEnded) {
+    return {
+      text: "Call ended",
+      badgeLabel: "Ended",
+      dotClass: "bg-slate-400",
+      badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+      Icon: PhoneOff,
+      iconClass: "text-slate-600",
     };
   }
 
@@ -55,10 +84,23 @@ function getCallStatus({ isConnected, isConnecting, isSpeaking }) {
   };
 }
 
+function formatTranscriptTime(isoString) {
+  if (!isoString) return "";
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 export function CallPanel({
   isConnected,
   isConnecting,
   isSpeaking,
+  isThinking,
+  hasEnded,
   transcript,
   error,
   liveHandoff,
@@ -75,7 +117,13 @@ export function CallPanel({
     }
   }, [transcript]);
 
-  const status = getCallStatus({ isConnected, isConnecting, isSpeaking });
+  const status = getCallStatus({
+    isConnected,
+    isConnecting,
+    isSpeaking,
+    isThinking,
+    hasEnded,
+  });
   const StatusIcon = status.Icon;
 
   return (
@@ -260,6 +308,7 @@ export function CallPanel({
             ) : (
               transcript.map((entry, index) => {
                 const isCustomer = entry.role === "user";
+                const timeStr = formatTranscriptTime(entry.timestamp);
                 return (
                   <div
                     key={`${entry.role}-${index}`}
@@ -267,9 +316,18 @@ export function CallPanel({
                       isCustomer ? "items-end" : "items-start"
                     }`}
                   >
-                    <span className="text-[11px] font-medium text-slate-500 mb-1 px-1">
-                      {isCustomer ? "You" : "Aria"}
-                    </span>
+                    <div className="flex items-center gap-2 text-[11px] text-slate-500 mb-1 px-1">
+                      <span className="font-medium">
+                        {isCustomer ? "You" : "Aria"}
+                      </span>
+                      {timeStr && <span>{timeStr}</span>}
+                      {!isCustomer && entry.responseTimeMs !== null && entry.responseTimeMs !== undefined && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-800 border border-cyan-200">
+                          <Clock className="h-2.5 w-2.5" aria-hidden="true" />
+                          {entry.responseTimeMs} ms
+                        </span>
+                      )}
+                    </div>
                     <div
                       className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed ${
                         isCustomer

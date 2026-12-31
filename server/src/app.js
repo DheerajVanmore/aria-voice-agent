@@ -6,6 +6,7 @@ import healthRoutes from "./routes/health.routes.js";
 import settingsRoutes from "./routes/settings.routes.js";
 import callsRoutes from "./routes/calls.routes.js";
 import toolsRoutes from "./routes/tools.routes.js";
+import ordersRoutes from "./routes/orders.routes.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -32,6 +33,7 @@ app.use("/api/health", healthRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/calls", callsRoutes);
 app.use("/api/tools", toolsRoutes);
+app.use("/api/orders", ordersRoutes);
 
 // 404 and centralized error handling
 app.use(notFoundHandler);

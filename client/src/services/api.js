@@ -37,6 +37,13 @@ function extractApiError(err, fallbackMessage) {
   if (typeof serverMessage === "string" && serverMessage.trim()) {
     return serverMessage;
   }
+  if (
+    err?.code === "ERR_NETWORK" ||
+    err?.message === "Network Error" ||
+    !err?.response
+  ) {
+    return "Backend server is unreachable. Please ensure the ARIA server is running and try again.";
+  }
   if (err?.message) {
     return err.message;
   }
@@ -121,6 +128,28 @@ export async function fetchCallById(id) {
     return response.data.call;
   } catch (err) {
     throw new Error(extractApiError(err, "Failed to load call details."), {
+      cause: err,
+    });
+  }
+}
+
+export async function fetchOrders() {
+  try {
+    const response = await apiClient.get("/orders");
+    return response.data.orders || [];
+  } catch (err) {
+    throw new Error(extractApiError(err, "Failed to load demo orders."), {
+      cause: err,
+    });
+  }
+}
+
+export async function resetDemoOrders() {
+  try {
+    const response = await apiClient.post("/orders/reset");
+    return response.data.orders || [];
+  } catch (err) {
+    throw new Error(extractApiError(err, "Failed to reset demo orders."), {
       cause: err,
     });
   }

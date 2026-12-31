@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { History, Phone } from "lucide-react";
 import CallPanel from "./components/call/CallPanel.jsx";
+import DemoOrdersBox from "./components/call/DemoOrdersBox.jsx";
 import CallHistoryPanel from "./components/dashboard/CallHistoryPanel.jsx";
 import SettingsPanel from "./components/settings/SettingsPanel.jsx";
 import { useVapi } from "./hooks/useVapi.js";
@@ -16,10 +17,13 @@ function App() {
     isConnected,
     isConnecting,
     isSpeaking,
+    isThinking,
+    hasEnded,
     transcript,
     error,
     liveHandoff,
     lastFinalizedAt,
+    ordersRefreshTrigger,
     applyLiveSettings,
     startCall,
     endCall,
@@ -82,17 +86,20 @@ function App() {
               : "hidden"
           }
         >
-          <div className="lg:col-span-7">
+          <div className="lg:col-span-7 space-y-6">
             <CallPanel
               isConnected={isConnected}
               isConnecting={isConnecting}
               isSpeaking={isSpeaking}
+              isThinking={isThinking}
+              hasEnded={hasEnded}
               transcript={transcript}
               error={error}
               liveHandoff={liveHandoff}
               startCall={startCall}
               endCall={endCall}
             />
+            <DemoOrdersBox refreshTrigger={ordersRefreshTrigger} />
           </div>
           <div className="lg:col-span-5">
             <SettingsPanel
