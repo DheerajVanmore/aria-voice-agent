@@ -4,8 +4,8 @@ ARIA is a full-stack AI voice customer support web application built for **Aura 
 
 ## Live Deployment
 
-- **Frontend (Vercel):** `<your-vercel-app-url>` *(e.g. `https://aria-voice-agent.vercel.app`)*
-- **Backend (Render):** `<your-render-service-url>` *(e.g. `https://aria-backend.onrender.com`, health check at `/health`)*
+- **Frontend (Vercel):** https://aria-voice-agent-plum.vercel.app/#call
+- **Backend (Render):** https://aria-voice-agent-06in.onrender.com (health check at `/health`)
 
 ## Features
 
@@ -33,7 +33,7 @@ ARIA is a full-stack AI voice customer support web application built for **Aura 
 - **Frontend:** React 19, Vite 8, Tailwind CSS 4, `@vapi-ai/web`, `axios`, `lucide-react`
 - **Backend:** Node.js (ES Modules), Express 5, `zod`, `helmet`, `cors`, `morgan`, `dotenv`
 - **Database:** Supabase PostgreSQL (`@supabase/supabase-js`)
-- **Voice & Telephony:** Vapi Web SDK, Vapi Live Call Control, Vapi Function Tool Webhooks, ElevenLabs TTS (`eleven_flash_v2_5`)
+- **Voice:** Vapi Web SDK, Vapi Live Call Control, Vapi Function Tool Webhooks, ElevenLabs TTS (`eleven_flash_v2_5`)
 
 ## Architecture
 
@@ -56,7 +56,7 @@ Run the SQL files in order inside the **Supabase SQL Editor**:
 3. [`server/database/seed.sql`](server/database/seed.sql) — Inserts the default `agent_settings` row and the six sample orders (`ORD-101`–`ORD-106`).
 
 ### 2. Vapi Assistant & Tools Configuration
-1. Create or open your Vapi Assistant (e.g. `Aria - Aura Skincare Support`) with system prompt placeholders `{{tone_instruction}}`, `{{length_instruction}}`, `{{language_instruction}}`, and `{{custom_instructions}}`.
+1. Create or open your Vapi Assistant (e.g. `Aria - Aura Skincare Support`) using the system prompt in [`server/prompts/aria-system-prompt.md`](server/prompts/aria-system-prompt.md) (keeping the `{{tone_instruction}}`, `{{length_instruction}}`, `{{language_instruction}}`, and `{{custom_instructions}}` placeholders), and configure the transcriber with **English** and **Hindi** enabled (`["en", "hi"]`).
 2. Attach a Vapi Structured Output named **`call_analysis`** returning `customer_intent`, `language`, `customer_sentiment`, and `call_summary`.
 3. Create the three Function Tools (`get_order_details`, `cancel_order`, `transfer_to_human`) and attach them to the assistant. Point their Server URL to `<PUBLIC_SERVER_URL>/api/tools/vapi` with header `x-vapi-secret: <VAPI_WEBHOOK_SECRET>` (you can automate updating the URLs after deployment using `server/scripts/update-vapi-tools-url.mjs`).
 4. Optionally run `node scripts/update-silence-hooks.mjs` in `server/` to apply the `customer.speech.timeout` hooks and `silenceTimeoutSeconds: 45` to your saved assistant.
@@ -77,7 +77,6 @@ Run the SQL files in order inside the **Supabase SQL Editor**:
    npm install
    npm run dev
    ```
-4. Place voice preview audio files at `client/public/voice-previews/sarah.mp3` and `client/public/voice-previews/matilda.mp3` if you want in-browser voice previews.
 
 ## Environment Variables
 
@@ -90,7 +89,7 @@ Run the SQL files in order inside the **Supabase SQL Editor**:
 | `PUBLIC_SERVER_URL` | Public backend URL used by `scripts/update-vapi-tools-url.mjs` |
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SECRET_KEY` | Supabase service role key (server-only, never exposed to client) |
-| `VAPI_API_KEY` | Vapi private API key (`VAPI_PRIVATE_KEY` is also accepted) |
+| `VAPI_PRIVATE_KEY` | Vapi private API key (`VAPI_API_KEY` is also accepted as a fallback) |
 | `VAPI_WEBHOOK_SECRET` | Shared secret verified in `x-vapi-secret` on `/api/tools/*` |
 | `VAPI_ASSISTANT_ID` | Vapi Assistant UUID matching `VITE_VAPI_ASSISTANT_ID` |
 
@@ -101,14 +100,17 @@ Run the SQL files in order inside the **Supabase SQL Editor**:
 | `VITE_VAPI_PUBLIC_KEY` | Vapi Public Key for `@vapi-ai/web` |
 | `VITE_VAPI_ASSISTANT_ID` | Vapi Assistant UUID |
 
-## Manager Dashboard
+## Manager Dashboard (Option A)
 
-The Manager Dashboard helps support leads and operations managers monitor Aria's real-world effectiveness at a glance without manually reading every transcript. By surfacing resolved share, escalation volume, top customer intents, and a clickable follow-up queue of `Unresolved` and `Handed Off` calls, managers can quickly spot recurring customer issues and jump straight into the exact call record that needs human action.
+This helps Aura's support manager see how many calls were resolved and why customers are calling.
+Its follow-up list opens unresolved and handed-off calls without reading every transcript.
+I chose it because it builds on the call records the app already saves, giving managers a clear next action.
 
 ## Known Limitations
 
 - **No Manager Authentication / Login:** All views (`Live Support`, `Call History`, `Manager Dashboard`) and backend endpoints are open without user login or role-based access control.
+- **Open Controls:** Anyone with the link can change settings or reset demo data.
+- **Cold Starts:** On Render's free tier, the first request after inactivity may be slow.
 - **Demo Order Data Only:** Order verification and cancellation operate on the six seeded Supabase records; there is no live e-commerce, payment gateway, or shipping carrier integration.
 - **Public URL Required for Webhooks & Handoff:** Vapi tool webhooks (`/api/tools/vapi`) and mid-call voice/speed `handoff` require the backend to be reachable at a public HTTPS URL (e.g. Render), not `localhost`.
 - **Vapi Public Key Override Permissions:** Starting calls with client-side `assistantOverrides.voice` requires a Vapi Public Key that permits overrides (otherwise `/call/web` returns `403`).
-- **Voice Preview Audio Assets:** The Settings panel's Preview buttons expect static files at `/voice-previews/sarah.mp3` and `/voice-previews/matilda.mp3`, which are not bundled in the repository.
