@@ -14,10 +14,25 @@ const app = express();
 // Security headers
 app.use(helmet());
 
+const rawClientUrls = process.env.CLIENT_URL || "http://localhost:5173";
+const allowedOrigins = rawClientUrls
+  .split(",")
+  .map((url) => url.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
 // Cross-Origin Resource Sharing configured via CLIENT_URL
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || "http://localhost:5173",
+    origin(origin, callback) {
+      if (!origin) {
+        return callback(null, true);
+      }
+      const normalized = origin.replace(/\/+$/, "");
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Not allowed by CORS"));
+    },
     credentials: true,
   })
 );
@@ -29,6 +44,7 @@ app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
 app.use(express.json());
 
 // Routes
+app.use("/health", healthRoutes);
 app.use("/api/health", healthRoutes);
 app.use("/api/settings", settingsRoutes);
 app.use("/api/calls", callsRoutes);
