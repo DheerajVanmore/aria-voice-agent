@@ -7,13 +7,24 @@ const RESOLUTION_STATUS_API_MAP = {
   "Handed Off": "HANDED_OFF",
 };
 
-const ALLOWED_SENTIMENTS = new Set([
-  "POSITIVE",
-  "NEUTRAL",
-  "NEGATIVE",
-  "FRUSTRATED",
-  "SATISFIED",
+const ALLOWED_INTENTS = new Set([
+  "ORDER_STATUS",
+  "CANCEL_ORDER",
+  "RETURN_REQUEST",
+  "DAMAGED_PRODUCT",
+  "HUMAN_AGENT",
+  "PRODUCT_OR_POLICY",
+  "OFF_TOPIC",
+  "UNKNOWN",
 ]);
+
+const ALLOWED_LANGUAGES = new Map([
+  ["english", "English"],
+  ["hindi", "Hindi"],
+  ["hinglish", "Hinglish"],
+]);
+
+const ALLOWED_SENTIMENTS = new Set(["POSITIVE", "NEUTRAL", "NEGATIVE"]);
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,6 +71,46 @@ function resolveMessageTimestamp(msg, startedAtMs) {
   return new Date().toISOString();
 }
 
+export function findCallAnalysisOutput(vapiCall) {
+  const outputs = vapiCall?.artifact?.structuredOutputs;
+  if (!outputs || typeof outputs !== "object") {
+    return null;
+  }
+
+  const entries = Array.isArray(outputs) ? outputs : Object.values(outputs);
+  const match = entries.find(
+    (entry) =>
+      entry &&
+      typeof entry === "object" &&
+      entry.name === "call_analysis" &&
+      entry.result &&
+      typeof entry.result === "object"
+  );
+
+  return match ? match.result : null;
+}
+
+export function describeArtifactFields(vapiCall) {
+  const artifact = vapiCall?.artifact;
+  if (!artifact || typeof artifact !== "object") {
+    return { artifactKeys: [], structuredOutputNames: [] };
+  }
+
+  const outputs = artifact.structuredOutputs;
+  const entries = Array.isArray(outputs)
+    ? outputs
+    : outputs && typeof outputs === "object"
+      ? Object.values(outputs)
+      : [];
+
+  return {
+    artifactKeys: Object.keys(artifact),
+    structuredOutputNames: entries
+      .map((entry) => entry?.name || "unnamed")
+      .filter(Boolean),
+  };
+}
+
 function isCallReady(vapiCall) {
   if (!vapiCall || vapiCall.status !== "ended") {
     return false;
@@ -67,20 +118,17 @@ function isCallReady(vapiCall) {
   const hasArtifactMessages =
     Array.isArray(vapiCall.artifact?.messages) ||
     Array.isArray(vapiCall.messages);
-  const hasAnalysis = Boolean(
-    vapiCall.analysis &&
-      (vapiCall.analysis.summary || vapiCall.analysis.structuredData)
-  );
-  return hasArtifactMessages && hasAnalysis;
+  const hasStructuredAnalysis = Boolean(findCallAnalysisOutput(vapiCall));
+  return hasArtifactMessages && hasStructuredAnalysis;
 }
 
 /**
- * Fetches a call from Vapi GET /call/:id, retrying until the call is ended and artifacts/analysis are ready.
+ * Fetches a call from Vapi GET /call/:id, retrying until the call is ended and artifacts/structuredOutputs are ready.
  */
 export async function fetchVapiCallWithRetry(
   callId,
   vapiPrivateKey,
-  { maxAttempts = 6, delayMs = 1500 } = {}
+  { maxAttempts = 8, delayMs = 1500 } = {}
 ) {
   let latestCall = null;
 
@@ -296,23 +344,26 @@ export function extractCallArtifacts(vapiCall) {
 }
 
 /**
- * Validates Vapi call analysis / structured outputs; falls back to "UNKNOWN" when missing.
+ * Validates Vapi call_analysis structured output (or fallback analysis); uses "UNKNOWN" when missing.
  */
 export function extractValidatedAnalysis(vapiCall) {
   const analysis = vapiCall?.analysis || {};
+  const callAnalysisResult = findCallAnalysisOutput(vapiCall);
   const structured =
-    analysis.structuredData && typeof analysis.structuredData === "object"
+    callAnalysisResult ||
+    (analysis.structuredData && typeof analysis.structuredData === "object"
       ? analysis.structuredData
-      : {};
+      : {});
 
   const rawIntent =
     structured.customer_intent ||
     structured.intent ||
     structured.customerIntent;
-  const customerIntent =
-    typeof rawIntent === "string" && rawIntent.trim()
-      ? rawIntent.trim().slice(0, 100)
-      : "UNKNOWN";
+  const normalizedIntent =
+    typeof rawIntent === "string" ? rawIntent.trim().toUpperCase() : "";
+  const customerIntent = ALLOWED_INTENTS.has(normalizedIntent)
+    ? normalizedIntent
+    : "UNKNOWN";
 
   const rawSentiment =
     structured.customer_sentiment ||
@@ -325,12 +376,11 @@ export function extractValidatedAnalysis(vapiCall) {
     : "UNKNOWN";
 
   const rawLanguage = structured.language || structured.detected_language;
-  const language =
-    typeof rawLanguage === "string" && rawLanguage.trim()
-      ? rawLanguage.trim().slice(0, 30)
-      : "UNKNOWN";
+  const normalizedLangKey =
+    typeof rawLanguage === "string" ? rawLanguage.trim().toLowerCase() : "";
+  const language = ALLOWED_LANGUAGES.get(normalizedLangKey) || "UNKNOWN";
 
-  const rawSummary = analysis.summary || structured.call_summary;
+  const rawSummary = structured.call_summary || analysis.summary;
   const callSummary =
     typeof rawSummary === "string" && rawSummary.trim()
       ? rawSummary.trim()
@@ -394,7 +444,12 @@ export function determineResolutionStatus({
   return "Pending";
 }
 
-export function formatCallRecord(callRow, toolLogs = [], transcripts = undefined) {
+export function formatCallRecord(
+  callRow,
+  toolLogs = [],
+  transcripts = undefined,
+  handoff = undefined
+) {
   const callIdFormatted =
     typeof callRow.call_number === "number"
       ? `CALL-${String(callRow.call_number).padStart(4, "0")}`
@@ -432,6 +487,10 @@ export function formatCallRecord(callRow, toolLogs = [], transcripts = undefined
   if (transcripts !== undefined) {
     formatted.transcripts = transcripts;
     formatted.tool_logs = toolLogs;
+  }
+
+  if (handoff !== undefined) {
+    formatted.handoff = handoff;
   }
 
   return formatted;

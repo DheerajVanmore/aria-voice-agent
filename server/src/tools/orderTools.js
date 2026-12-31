@@ -2,6 +2,63 @@ import supabase from "../config/supabase.js";
 
 const UNVERIFIED_ORDER_ERROR =
   "We could not verify an order with that order ID and phone number.";
+const INVALID_PHONE_DIGITS_ERROR =
+  "Please repeat all four digits of your phone number.";
+
+const NUMBER_WORDS = {
+  zero: "0",
+  oh: "0",
+  o: "0",
+  one: "1",
+  two: "2",
+  three: "3",
+  four: "4",
+  five: "5",
+  six: "6",
+  seven: "7",
+  eight: "8",
+  nine: "9",
+};
+
+function normalizeOrderId(rawOrderId) {
+  if (typeof rawOrderId !== "string" && typeof rawOrderId !== "number") {
+    return "";
+  }
+  const cleaned = String(rawOrderId).trim().toUpperCase();
+  if (!cleaned) return "";
+  if (/^\d+$/.test(cleaned)) {
+    return `ORD-${cleaned}`;
+  }
+  const ordMatch = /^ORD[\s-]*(\d+)$/.exec(cleaned);
+  if (ordMatch) {
+    return `ORD-${ordMatch[1]}`;
+  }
+  return cleaned;
+}
+
+function normalizePhoneLast4(rawPhone) {
+  if (typeof rawPhone !== "string" && typeof rawPhone !== "number") {
+    return "";
+  }
+  const tokens = String(rawPhone)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  let digits = "";
+  for (const token of tokens) {
+    if (NUMBER_WORDS[token] !== undefined) {
+      digits += NUMBER_WORDS[token];
+    } else if (/^\d+$/.test(token)) {
+      digits += token;
+    } else {
+      return "";
+    }
+  }
+  return digits;
+}
 
 /**
  * Ensures a row exists in `calls` for the given Vapi provider_call_id.
@@ -56,18 +113,18 @@ export async function logToolExecution({
  * Uses the exact same error for wrong order_id and wrong phone_last4.
  */
 export async function getOrderDetailsTool({ callRow, args }) {
-  const orderId =
-    typeof args?.order_id === "string"
-      ? args.order_id.trim().toUpperCase()
-      : "";
-  const phoneLast4 =
-    typeof args?.phone_last4 === "string"
-      ? args.phone_last4.trim()
-      : typeof args?.phone_last4 === "number"
-        ? String(args.phone_last4).trim()
-        : "";
+  const orderId = normalizeOrderId(args?.order_id);
+  const phoneLast4 = normalizePhoneLast4(args?.phone_last4);
 
-  if (!orderId || !/^\d{4}$/.test(phoneLast4)) {
+  if (!/^\d{4}$/.test(phoneLast4)) {
+    return {
+      success: false,
+      verified: false,
+      error: INVALID_PHONE_DIGITS_ERROR,
+    };
+  }
+
+  if (!orderId) {
     return {
       success: false,
       verified: false,
@@ -134,10 +191,7 @@ export async function getOrderDetailsTool({ callRow, args }) {
  *  3. Order status is 'Processing' (enforced via single conditional UPDATE).
  */
 export async function cancelOrderTool({ callRow, args }) {
-  const orderId =
-    typeof args?.order_id === "string"
-      ? args.order_id.trim().toUpperCase()
-      : "";
+  const orderId = normalizeOrderId(args?.order_id);
   const confirmation = args?.confirmation === true;
 
   if (!orderId) {

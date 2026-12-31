@@ -103,3 +103,25 @@ export async function finalizeCall(callId) {
     });
   }
 }
+
+export async function fetchCalls() {
+  try {
+    const response = await apiClient.get("/calls");
+    return response.data.calls || [];
+  } catch (err) {
+    throw new Error(extractApiError(err, "Failed to load call history."), {
+      cause: err,
+    });
+  }
+}
+
+export async function fetchCallById(id) {
+  try {
+    const response = await apiClient.get(`/calls/${encodeURIComponent(id)}`);
+    return response.data.call;
+  } catch (err) {
+    throw new Error(extractApiError(err, "Failed to load call details."), {
+      cause: err,
+    });
+  }
+}

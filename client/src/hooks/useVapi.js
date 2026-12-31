@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   applyCallSettings,
+  fetchCallById,
   fetchSettings,
   finalizeCall,
 } from "../services/api.js";
@@ -55,6 +56,8 @@ export function useVapi() {
   const [transcript, setTranscript] = useState([]);
   const [callId, setCallId] = useState(null);
   const [callSettings, setCallSettings] = useState(null);
+  const [liveHandoff, setLiveHandoff] = useState(null);
+  const [lastFinalizedAt, setLastFinalizedAt] = useState(null);
   const callIdRef = useRef(null);
   const [error, setError] = useState(() => {
     try {
@@ -89,9 +92,13 @@ export function useVapi() {
       setCallId(null);
 
       if (endedCallId) {
-        finalizeCall(endedCallId).catch((err) => {
-          setError(extractErrorMessage(err));
-        });
+        finalizeCall(endedCallId)
+          .then(() => {
+            setLastFinalizedAt(Date.now());
+          })
+          .catch((err) => {
+            setError(extractErrorMessage(err));
+          });
       }
     };
 
@@ -111,7 +118,38 @@ export function useVapi() {
     };
 
     const handleMessage = (message) => {
-      if (!message || message.type !== "transcript") {
+      if (!message) {
+        return;
+      }
+
+      if (message.type === "tool-calls") {
+        const list = Array.isArray(message.toolCallList)
+          ? message.toolCallList
+          : Array.isArray(message.toolWithToolCallList)
+            ? message.toolWithToolCallList.map((item) => item?.toolCall || item)
+            : [];
+
+        const hasTransfer = list.some(
+          (tc) => (tc?.function?.name || tc?.name) === "transfer_to_human"
+        );
+
+        if (hasTransfer && callIdRef.current) {
+          const activeId = callIdRef.current;
+          setTimeout(async () => {
+            try {
+              const callDetail = await fetchCallById(activeId);
+              if (callDetail?.handoff) {
+                setLiveHandoff(callDetail.handoff);
+              }
+            } catch {
+              // Non-fatal during live call; finalizeCall will still persist it
+            }
+          }, 800);
+        }
+        return;
+      }
+
+      if (message.type !== "transcript") {
         return;
       }
 
@@ -163,6 +201,8 @@ export function useVapi() {
     }
 
     setError(null);
+    setLiveHandoff(null);
+    setTranscript([]);
     setIsConnecting(true);
 
     let latestSettings;
@@ -254,6 +294,8 @@ export function useVapi() {
     error,
     callId,
     callSettings,
+    liveHandoff,
+    lastFinalizedAt,
     applyLiveSettings,
     startCall,
     endCall,

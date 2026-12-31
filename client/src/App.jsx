@@ -1,41 +1,112 @@
+import { useEffect, useState } from "react";
+import { History, Phone } from "lucide-react";
 import CallPanel from "./components/call/CallPanel.jsx";
+import CallHistoryPanel from "./components/dashboard/CallHistoryPanel.jsx";
 import SettingsPanel from "./components/settings/SettingsPanel.jsx";
 import { useVapi } from "./hooks/useVapi.js";
 
+function getInitialTab() {
+  return window.location.hash === "#history" ? "history" : "call";
+}
+
 function App() {
+  const [activeTab, setActiveTab] = useState(getInitialTab);
+
   const {
     isConnected,
     isConnecting,
     isSpeaking,
     transcript,
     error,
+    liveHandoff,
+    lastFinalizedAt,
     applyLiveSettings,
     startCall,
     endCall,
   } = useVapi();
 
+  useEffect(() => {
+    window.location.hash = activeTab === "history" ? "#history" : "#call";
+  }, [activeTab]);
+
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900 px-4 py-8 sm:px-6 lg:px-8">
-      <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7">
-          <CallPanel
-            isConnected={isConnected}
-            isConnecting={isConnecting}
-            isSpeaking={isSpeaking}
-            transcript={transcript}
-            error={error}
-            startCall={startCall}
-            endCall={endCall}
-          />
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <nav className="border-b border-slate-200 bg-white">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-cyan-700">
+              Aura Skincare
+            </span>
+            <span className="text-slate-300">/</span>
+            <span className="text-sm font-semibold text-slate-900">ARIA</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("call")}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === "call"
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+              Live Support
+              {isConnected && (
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("history")}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                activeTab === "history"
+                  ? "bg-slate-900 text-white"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+            >
+              <History className="h-3.5 w-3.5" aria-hidden="true" />
+              Call History
+            </button>
+          </div>
         </div>
-        <div className="lg:col-span-5">
-          <SettingsPanel
-            isCallActive={isConnected}
-            applyLiveSettings={applyLiveSettings}
-          />
+      </nav>
+
+      <main className="max-w-6xl mx-auto px-4 py-8 sm:px-6 lg:px-8">
+        <div
+          className={
+            activeTab === "call"
+              ? "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+              : "hidden"
+          }
+        >
+          <div className="lg:col-span-7">
+            <CallPanel
+              isConnected={isConnected}
+              isConnecting={isConnecting}
+              isSpeaking={isSpeaking}
+              transcript={transcript}
+              error={error}
+              liveHandoff={liveHandoff}
+              startCall={startCall}
+              endCall={endCall}
+            />
+          </div>
+          <div className="lg:col-span-5">
+            <SettingsPanel
+              isCallActive={isConnected}
+              applyLiveSettings={applyLiveSettings}
+            />
+          </div>
         </div>
-      </div>
-    </main>
+
+        {activeTab === "history" && (
+          <CallHistoryPanel refreshTrigger={lastFinalizedAt} />
+        )}
+      </main>
+    </div>
   );
 }
 

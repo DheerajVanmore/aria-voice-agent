@@ -1,10 +1,12 @@
 import supabase from "../config/supabase.js";
 import { loadSavedSettings } from "./settings.controller.js";
 import {
+  describeArtifactFields,
   determineResolutionStatus,
   extractCallArtifacts,
   extractValidatedAnalysis,
   fetchVapiCallWithRetry,
+  findCallAnalysisOutput,
   formatCallRecord,
 } from "../services/callFinalizer.service.js";
 
@@ -91,6 +93,13 @@ export function buildHandoffPayload(assistant, settings) {
     model: ELEVENLABS_MODEL,
     speed: Number(settings.speed),
   };
+
+  if (Array.isArray(assistant?.artifactPlan?.structuredOutputIds)) {
+    inlineAssistant.artifactPlan = {
+      ...assistant.artifactPlan,
+      structuredOutputIds: [...assistant.artifactPlan.structuredOutputIds],
+    };
+  }
 
   inlineAssistant.firstMessage = "";
   inlineAssistant.firstMessageMode = "assistant-waits-for-user";
@@ -260,6 +269,14 @@ export async function finalizeCall(req, res) {
   try {
     const vapiCall = await fetchVapiCallWithRetry(callId, vapiPrivateKey);
     const { transcripts, toolCalls, facts } = extractCallArtifacts(vapiCall);
+
+    if (!findCallAnalysisOutput(vapiCall)) {
+      const artifactInfo = describeArtifactFields(vapiCall);
+      console.warn(
+        `[Calls Finalize] call_analysis structured output missing for call ${callId}. Artifact fields returned:`,
+        artifactInfo
+      );
+    }
 
     let analysis;
     try {
@@ -556,22 +573,32 @@ export async function getCallById(req, res) {
       });
     }
 
-    const [{ data: transcripts, error: tErr }, { data: toolLogs, error: lErr }] =
-      await Promise.all([
-        supabase
-          .from("transcripts")
-          .select("*")
-          .eq("call_id", callRow.id)
-          .order("created_at", { ascending: true }),
-        supabase
-          .from("tool_logs")
-          .select("*")
-          .eq("call_id", callRow.id)
-          .order("executed_at", { ascending: true }),
-      ]);
+    const [
+      { data: transcripts, error: tErr },
+      { data: toolLogs, error: lErr },
+      { data: handoffRow, error: hErr },
+    ] = await Promise.all([
+      supabase
+        .from("transcripts")
+        .select("*")
+        .eq("call_id", callRow.id)
+        .order("created_at", { ascending: true }),
+      supabase
+        .from("tool_logs")
+        .select("*")
+        .eq("call_id", callRow.id)
+        .order("executed_at", { ascending: true }),
+      supabase
+        .from("human_handoffs")
+        .select("id, customer_name, order_id, reason, summary, status, created_at")
+        .eq("call_id", callRow.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
 
-    if (tErr || lErr) {
-      console.error("[Calls Get Details Error]", tErr || lErr);
+    if (tErr || lErr || hErr) {
+      console.error("[Calls Get Details Error]", tErr || lErr || hErr);
       return res.status(500).json({
         success: false,
         message: "Failed to load call details",
@@ -580,7 +607,12 @@ export async function getCallById(req, res) {
 
     return res.status(200).json({
       success: true,
-      call: formatCallRecord(callRow, toolLogs || [], transcripts || []),
+      call: formatCallRecord(
+        callRow,
+        toolLogs || [],
+        transcripts || [],
+        handoffRow || null
+      ),
     });
   } catch (err) {
     console.error("[Calls Get By Id Exception]", err);

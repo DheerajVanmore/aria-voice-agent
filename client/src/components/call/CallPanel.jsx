@@ -5,6 +5,7 @@ import {
   Loader2,
   Mic,
   Phone,
+  PhoneForwarded,
   PhoneOff,
   RotateCcw,
   Volume2,
@@ -60,6 +61,7 @@ export function CallPanel({
   isSpeaking,
   transcript,
   error,
+  liveHandoff,
   startCall,
   endCall,
 }) {
@@ -151,6 +153,46 @@ export function CallPanel({
                 Retry
               </button>
             )}
+          </div>
+        )}
+
+        {/* Live Human Handoff Banner */}
+        {liveHandoff && (
+          <div
+            role="status"
+            className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-950 space-y-2"
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <PhoneForwarded
+                className="h-4 w-4 text-amber-700 shrink-0"
+                aria-hidden="true"
+              />
+              <span>Human Handoff Recorded</span>
+            </div>
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              <div>
+                <dt className="text-amber-700 font-medium">Customer</dt>
+                <dd className="text-amber-950">
+                  {liveHandoff.customer_name || "Unverified"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-amber-700 font-medium">Order</dt>
+                <dd className="text-amber-950">
+                  {liveHandoff.order_id || "None"}
+                </dd>
+              </div>
+              <div className="sm:col-span-2">
+                <dt className="text-amber-700 font-medium">Reason</dt>
+                <dd className="text-amber-950">{liveHandoff.reason}</dd>
+              </div>
+              {liveHandoff.summary && (
+                <div className="sm:col-span-2">
+                  <dt className="text-amber-700 font-medium">Summary</dt>
+                  <dd className="text-amber-950">{liveHandoff.summary}</dd>
+                </div>
+              )}
+            </dl>
           </div>
         )}
 
