@@ -133,6 +133,18 @@ export async function fetchCallById(id) {
   }
 }
 
+export async function fetchCallMetrics() {
+  try {
+    const response = await apiClient.get("/calls/metrics");
+    return response.data.metrics;
+  } catch (err) {
+    throw new Error(
+      extractApiError(err, "Failed to load manager dashboard metrics."),
+      { cause: err }
+    );
+  }
+}
+
 export async function fetchOrders() {
   try {
     const response = await apiClient.get("/orders");

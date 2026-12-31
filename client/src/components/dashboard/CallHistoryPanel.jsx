@@ -43,14 +43,20 @@ function formatTimeOnly(isoString) {
   });
 }
 
-export function CallHistoryPanel({ refreshTrigger }) {
+export function CallHistoryPanel({
+  refreshTrigger,
+  initialCallId = null,
+  onClearInitialCallId,
+}) {
   const [calls, setCalls] = useState([]);
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [listError, setListError] = useState(null);
 
-  const [selectedCallId, setSelectedCallId] = useState(null);
+  const [selectedCallId, setSelectedCallId] = useState(initialCallId);
   const [selectedCall, setSelectedCall] = useState(null);
-  const [isLoadingDetail, setIsLoadingDetail] = useState(false);
+  const [isLoadingDetail, setIsLoadingDetail] = useState(
+    Boolean(initialCallId)
+  );
   const [detailError, setDetailError] = useState(null);
 
   const loadCalls = useCallback(async () => {
@@ -89,6 +95,30 @@ export function CallHistoryPanel({ refreshTrigger }) {
     };
   }, [refreshTrigger]);
 
+  useEffect(() => {
+    if (!initialCallId) return undefined;
+    let active = true;
+
+    fetchCallById(initialCallId)
+      .then((detail) => {
+        if (!active) return;
+        setSelectedCall(detail);
+        setDetailError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setDetailError(err.message || "Failed to load call details.");
+      })
+      .finally(() => {
+        if (!active) return;
+        setIsLoadingDetail(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [initialCallId]);
+
   const openCallDetail = async (callIdentifier) => {
     setSelectedCallId(callIdentifier);
     setSelectedCall(null);
@@ -109,6 +139,9 @@ export function CallHistoryPanel({ refreshTrigger }) {
     setSelectedCallId(null);
     setSelectedCall(null);
     setDetailError(null);
+    if (onClearInitialCallId) {
+      onClearInitialCallId();
+    }
   };
 
   if (selectedCallId) {

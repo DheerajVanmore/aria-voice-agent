@@ -685,3 +685,140 @@ export async function getCallById(req, res) {
     });
   }
 }
+
+/**
+ * GET /api/calls/metrics
+ * Computes manager dashboard metrics from saved (ended) calls only.
+ */
+export async function getCallMetrics(req, res) {
+  try {
+    const { data: savedCalls, error: callsError } = await supabase
+      .from("calls")
+      .select(
+        "id, call_number, provider_call_id, customer_name, order_id, intent, resolution_status, handed_off_to_human, call_summary, started_at, ended_at"
+      )
+      .not("ended_at", "is", null)
+      .order("started_at", { ascending: false });
+
+    if (callsError) {
+      console.error("[Calls Metrics Error]", callsError);
+      return res.status(500).json({
+        success: false,
+        message: "Failed to load manager metrics",
+      });
+    }
+
+    const calls = savedCalls || [];
+    const callsHandled = calls.length;
+
+    let resolvedCount = 0;
+    let handedOffCount = 0;
+    let unresolvedCount = 0;
+    let pendingCount = 0;
+
+    const intentCounts = new Map();
+    const followUpRaw = [];
+
+    for (const row of calls) {
+      const status = row.resolution_status || "Pending";
+      if (status === "Resolved") resolvedCount += 1;
+      else if (status === "Handed Off") handedOffCount += 1;
+      else if (status === "Unresolved") unresolvedCount += 1;
+      else pendingCount += 1;
+
+      const intent = row.intent || "UNKNOWN";
+      intentCounts.set(intent, (intentCounts.get(intent) || 0) + 1);
+
+      if (status === "Unresolved" || status === "Handed Off") {
+        followUpRaw.push(row);
+      }
+    }
+
+    const finishedCalls = resolvedCount + handedOffCount + unresolvedCount;
+    const resolvedShare =
+      finishedCalls > 0
+        ? Math.round((resolvedCount / finishedCalls) * 1000) / 10
+        : 0;
+
+    const topReasons = Array.from(intentCounts.entries())
+      .map(([intent, count]) => ({ intent, count }))
+      .sort((a, b) => b.count - a.count);
+
+    const followUpIds = followUpRaw.map((c) => c.id);
+    const handoffByCallId = new Map();
+
+    if (followUpIds.length > 0) {
+      const { data: handoffs, error: hErr } = await supabase
+        .from("human_handoffs")
+        .select("call_id, reason, summary, created_at")
+        .in("call_id", followUpIds)
+        .order("created_at", { ascending: false });
+
+      if (hErr) {
+        console.error("[Calls Metrics Handoffs Error]", hErr);
+        return res.status(500).json({
+          success: false,
+          message: "Failed to load follow-up handoff details",
+        });
+      }
+
+      for (const h of handoffs || []) {
+        if (!handoffByCallId.has(h.call_id)) {
+          handoffByCallId.set(h.call_id, h);
+        }
+      }
+    }
+
+    const statusApiMap = {
+      Resolved: "RESOLVED",
+      Unresolved: "UNRESOLVED",
+      "Handed Off": "HANDED_OFF",
+      Pending: "PENDING",
+    };
+
+    const followUpCalls = followUpRaw.map((row) => {
+      const handoff = handoffByCallId.get(row.id);
+      const callIdFormatted =
+        typeof row.call_number === "number"
+          ? `CALL-${String(row.call_number).padStart(4, "0")}`
+          : null;
+
+      return {
+        id: row.id,
+        call_id: callIdFormatted,
+        resolution_status: statusApiMap[row.resolution_status] || "PENDING",
+        customer_intent: row.intent || "UNKNOWN",
+        customer_name: row.customer_name || null,
+        order_id: row.order_id || null,
+        reason:
+          handoff?.reason ||
+          (row.resolution_status === "Unresolved"
+            ? "Call marked unresolved"
+            : "Escalated to human agent"),
+        summary: handoff?.summary || row.call_summary || "UNKNOWN",
+        started_at: row.started_at,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      metrics: {
+        calls_handled: callsHandled,
+        finished_calls: finishedCalls,
+        resolved_count: resolvedCount,
+        handed_off_count: handedOffCount,
+        unresolved_count: unresolvedCount,
+        pending_count: pendingCount,
+        resolved_share: resolvedShare,
+        top_reasons: topReasons,
+        follow_up_calls: followUpCalls,
+      },
+    });
+  } catch (err) {
+    console.error("[Calls Metrics Exception]", err);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to load manager metrics",
+    });
+  }
+}

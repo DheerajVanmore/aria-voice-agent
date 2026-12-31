@@ -237,6 +237,9 @@ export function useVapi() {
 
       const now = Date.now();
       const timestamp = new Date(now).toISOString();
+      const eventKey =
+        message.id ||
+        (message.timestamp ? `${role}:${message.timestamp}:${text}` : null);
       let responseTimeMs = null;
 
       if (role === "user") {
@@ -260,10 +263,30 @@ export function useVapi() {
 
       setTranscript((prev) => {
         const last = prev[prev.length - 1];
-        if (last && last.role === role && last.text === text) {
-          return prev;
+        if (last) {
+          if (eventKey && last.eventKey === eventKey) {
+            return prev;
+          }
+          if (
+            !eventKey &&
+            last.role === role &&
+            last.text === text &&
+            now - last.receivedAt < 250
+          ) {
+            return prev;
+          }
         }
-        return [...prev, { role, text, timestamp, responseTimeMs }];
+        return [
+          ...prev,
+          {
+            role,
+            text,
+            timestamp,
+            responseTimeMs,
+            eventKey,
+            receivedAt: now,
+          },
+        ];
       });
     };
 
