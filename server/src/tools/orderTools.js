@@ -265,7 +265,9 @@ export async function cancelOrderTool({ callRow, args }) {
 
 /**
  * Tool: transfer_to_human(reason, summary, customer_name?, order_id?)
- * Saves a human_handoffs record. Only includes order_id if verified in this call.
+ * Saves a human_handoffs record.
+ * - If verified in this call: attaches verified order_id and customer_name from server state.
+ * - If not verified: attaches normalised order_id if provided, without looking up customer_name.
  */
 export async function transferToHumanTool({ callRow, args }) {
   const reason =
@@ -281,7 +283,8 @@ export async function transferToHumanTool({ callRow, args }) {
   }
 
   const isVerified = Boolean(callRow.customer_verified && callRow.order_id);
-  const verifiedOrderId = isVerified ? callRow.order_id : null;
+  const statedOrderId = normalizeOrderId(args?.order_id) || null;
+  const handoffOrderId = isVerified ? callRow.order_id : statedOrderId;
   const providedName =
     typeof args?.customer_name === "string" && args.customer_name.trim()
       ? args.customer_name.trim()
@@ -295,7 +298,7 @@ export async function transferToHumanTool({ callRow, args }) {
     .insert({
       call_id: callRow.id,
       customer_name: customerName,
-      order_id: verifiedOrderId,
+      order_id: handoffOrderId,
       reason,
       summary: summary || reason,
       status: "Pending",
@@ -327,6 +330,8 @@ export async function transferToHumanTool({ callRow, args }) {
     handed_off: true,
     handoff_id: handoffRow.id,
     order_id: handoffRow.order_id,
+    order_verified: isVerified,
+    customer_name: handoffRow.customer_name,
     status: handoffRow.status,
   };
 }

@@ -668,13 +668,25 @@ export async function getCallById(req, res) {
       });
     }
 
+    const formattedHandoff = handoffRow
+      ? {
+          ...handoffRow,
+          order_verified: Boolean(callRow.customer_verified),
+          order_display: handoffRow.order_id
+            ? callRow.customer_verified
+              ? handoffRow.order_id
+              : `${handoffRow.order_id} (unverified)`
+            : null,
+        }
+      : null;
+
     return res.status(200).json({
       success: true,
       call: formatCallRecord(
         callRow,
         toolLogs || [],
         transcripts || [],
-        handoffRow || null
+        formattedHandoff
       ),
     });
   } catch (err) {

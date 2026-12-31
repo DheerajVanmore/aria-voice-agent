@@ -227,7 +227,7 @@ export function CallPanel({
               <div>
                 <dt className="text-amber-700 font-medium">Order</dt>
                 <dd className="text-amber-950">
-                  {liveHandoff.order_id || "None"}
+                  {liveHandoff.order_display || liveHandoff.order_id || "None"}
                 </dd>
               </div>
               <div className="sm:col-span-2">

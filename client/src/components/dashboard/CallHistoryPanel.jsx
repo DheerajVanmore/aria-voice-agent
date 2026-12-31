@@ -219,7 +219,8 @@ export function CallHistoryPanel({
                     <div>
                       <dt className="font-medium text-amber-800">Order</dt>
                       <dd>
-                        {selectedCall.handoff?.order_id ||
+                        {selectedCall.handoff?.order_display ||
+                          selectedCall.handoff?.order_id ||
                           selectedCall.order_id ||
                           "None"}
                       </dd>
